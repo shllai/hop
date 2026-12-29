@@ -70,20 +70,30 @@ func FromConfig(cfg *config.Config) (Repos, error) {
 	return out, nil
 }
 
-// MatchOne filters by case-insensitive substring match on Name.
-// An empty query returns all repos (full list).
+// MatchOne resolves a query against repo names. An empty query returns all
+// repos. When exactly one repo matches query with exact case-sensitive Name
+// equality, that single repo wins over substring matches (so "hexokit" resolves
+// unambiguously even when "hexokit-website" also exists). Otherwise (0 exact
+// matches, or 2+ cross-group exact collisions), it falls back to case-insensitive
+// substring matching on Name.
 func (rs Repos) MatchOne(query string) Repos {
 	if query == "" {
 		return rs
 	}
 	q := strings.ToLower(query)
-	var out Repos
+	var exact, sub Repos
 	for _, r := range rs {
+		if r.Name == query {
+			exact = append(exact, r)
+		}
 		if strings.Contains(strings.ToLower(r.Name), q) {
-			out = append(out, r)
+			sub = append(sub, r)
 		}
 	}
-	return out
+	if len(exact) == 1 {
+		return exact
+	}
+	return sub
 }
 
 // List returns all repos (identity function — exists for API symmetry).

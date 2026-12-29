@@ -201,3 +201,41 @@ func TestMatchOne(t *testing.T) {
 		t.Fatalf("expected 0 matches for 'zzz', got %d", len(none))
 	}
 }
+
+func TestMatchOneExactWinsOverSubstring(t *testing.T) {
+	rs := Repos{
+		{Name: "hexokit", Group: "default", Path: "/a/hexokit"},
+		{Name: "hexokit-website", Group: "default", Path: "/a/hexokit-website"},
+		{Name: "my-hexokit", Group: "default", Path: "/a/my-hexokit"},
+	}
+
+	got := rs.MatchOne("hexokit")
+	if len(got) != 1 || got[0].Name != "hexokit" {
+		t.Fatalf("MatchOne(hexokit) = %+v, want single exact match 'hexokit'", got)
+	}
+
+	// Non-exact substring still returns all substring matches.
+	sub := rs.MatchOne("hexo")
+	if len(sub) != 3 {
+		t.Fatalf("MatchOne(hexo) returned %d matches, want 3", len(sub))
+	}
+
+	// Case mismatch on exact name falls through to case-insensitive substring.
+	ci := rs.MatchOne("HexoKit")
+	if len(ci) != 3 {
+		t.Fatalf("MatchOne(HexoKit) returned %d matches, want 3 (case-sensitive exact miss)", len(ci))
+	}
+}
+
+func TestMatchOneCrossGroupExactCollisionRemainsAmbiguous(t *testing.T) {
+	rs := Repos{
+		{Name: "tools", Group: "default", Path: "/a/tools"},
+		{Name: "tools", Group: "vendor", Path: "/b/tools"},
+		{Name: "tools-extra", Group: "default", Path: "/a/tools-extra"},
+	}
+
+	got := rs.MatchOne("tools")
+	if len(got) != 3 {
+		t.Fatalf("MatchOne(tools) with 2 exact matches = %d matches, want all 3 substring matches (ambiguous)", len(got))
+	}
+}
