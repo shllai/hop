@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	gitMissingHint = "hop: git is not installed."
-	cloneTimeout   = 10 * time.Minute
+	gitMissingHint     = "hop: git is not installed."
+	cloneGroupOnlyHint = "hop clone: --group is only valid with <url>. To clone a group, run: hop clone <group>"
+	cloneTimeout       = 10 * time.Minute
 )
 
 func newCloneCmd() *cobra.Command {
@@ -31,26 +32,40 @@ func newCloneCmd() *cobra.Command {
 		nameOverride string
 	)
 	cmd := &cobra.Command{
-		Use:               "clone [<name> | <url> | --all]",
-		Short:             "git clone the resolved repo, an ad-hoc URL, or all missing repos with --all",
+		Use:               "clone [<name> | <group> | <url> | --all]",
+		Short:             "git clone a repo, a group, an ad-hoc URL, or all missing repos with --all",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeCloneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			isURL := !all && len(args) == 1 && looksLikeURL(args[0])
+			if !isURL && cmd.Flags().Changed("group") {
+				return &errExitCode{code: 2, msg: cloneGroupOnlyHint}
+			}
 			if all {
 				return cloneAll(cmd)
 			}
-			if len(args) == 1 && looksLikeURL(args[0]) {
+			if isURL {
 				return cloneURL(cmd, args[0], group, noAdd, noCD, nameOverride)
 			}
-			query := ""
-			if len(args) == 1 {
-				query = args[0]
+			if len(args) == 0 {
+				repo, err := resolveOne(cmd, "")
+				if err != nil {
+					return err
+				}
+				return cloneOne(cmd, *repo)
 			}
-			repo, err := resolveOne(cmd, query)
+			targets, mode, err := resolveTargets(args[0], false)
 			if err != nil {
+				if errors.Is(err, errFzfMissing) {
+					fmt.Fprintln(cmd.ErrOrStderr(), fzfMissingHint)
+					return errSilent
+				}
 				return err
 			}
-			return cloneOne(cmd, *repo)
+			if mode == modeBatch {
+				return cloneBatch(cmd, targets)
+			}
+			return cloneOne(cmd, targets[0])
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "clone every repo from hop.yaml that isn't already on disk")
@@ -272,7 +287,14 @@ func cloneAll(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	return cloneBatch(cmd, rs)
+}
 
+// cloneBatch clones every missing repo in rs, skipping already-cloned repos,
+// reporting non-git path conflicts and clone failures, continuing after errors,
+// and printing a final summary line to stderr. Emits nothing to stdout and does
+// not write WT_CD_FILE. Returns errSilent (exit 1) if any repo failed.
+func cloneBatch(cmd *cobra.Command, rs repos.Repos) error {
 	var cloned, skipped, failed int
 	for _, r := range rs {
 		state, err := cloneState(r.Path)

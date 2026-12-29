@@ -44,17 +44,28 @@ var errSilent = errors.New("silent")
 // package-level pickOne var and the pickRepo func also declared in config_rm.go).
 var pickResolve = fzf.Pick
 
-// loadRepos resolves hop.yaml and parses it into a Repos list.
-func loadRepos() (repos.Repos, error) {
+// loadConfigAndRepos resolves hop.yaml, parses it into *config.Config, and
+// projects the Repos list. Shared by loadRepos, resolveTargets, and completion.
+func loadConfigAndRepos() (*config.Config, repos.Repos, error) {
 	path, err := config.Resolve()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cfg, err := config.Load(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return repos.FromConfig(cfg)
+	rs, err := repos.FromConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, rs, nil
+}
+
+// loadRepos resolves hop.yaml and parses it into a Repos list.
+func loadRepos() (repos.Repos, error) {
+	_, rs, err := loadConfigAndRepos()
+	return rs, err
 }
 
 // resolveByName resolves a single Repo via the match-or-fzf algorithm without
@@ -279,15 +290,7 @@ func resolveTargets(query string, all bool) (repos.Repos, resolveMode, error) {
 	// Load the raw config so we can recognize group names that exist in
 	// hop.yaml even when their `urls:` list is null/empty (the projected
 	// Repos slice loses those because FromConfig only emits per-URL entries).
-	path, err := config.Resolve()
-	if err != nil {
-		return nil, modeSingle, err
-	}
-	cfg, err := config.Load(path)
-	if err != nil {
-		return nil, modeSingle, err
-	}
-	rs, err := repos.FromConfig(cfg)
+	cfg, rs, err := loadConfigAndRepos()
 	if err != nil {
 		return nil, modeSingle, err
 	}

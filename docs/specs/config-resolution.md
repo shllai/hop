@@ -2,52 +2,42 @@
 
 > How `hop.yaml` is found, parsed, validated, and bootstrapped.
 
-## Search Order
+## Config Location
 
 Resolved at every invocation — no caching, per Constitution Principle II ("No Database").
 
-1. **`$HOP_CONFIG`** if set and non-empty
-2. **`$XDG_CONFIG_HOME/hop/hop.yaml`** if `$XDG_CONFIG_HOME` is set
-3. **`$HOME/.config/hop/hop.yaml`** (XDG fallback for systems where `$XDG_CONFIG_HOME` is unset)
+hop uses a **single fixed path**, derived from `$HOME` and nothing else (per the toolkit `config-home` standard):
 
-The first candidate that resolves is used. Resolution is *not* a fallthrough chain on existence — if `$HOP_CONFIG` is set, candidates 2 and 3 are not consulted (see "Hard error on `$HOP_CONFIG` set but file missing" below).
+- **`$HOME/.config/hop/hop.yaml`** (built via `filepath.Join(home, ".config", "hop", "hop.yaml")`, identical on macOS and Linux)
+
+hop **ignores** `$HOP_CONFIG` and `$XDG_CONFIG_HOME`, and does **not** use `os.UserConfigDir()` (which would diverge to `~/Library/Application Support` on macOS). To sync `hop.yaml` across machines, keep it in your dotfiles and symlink `~/.config/hop/hop.yaml` to it (`internal/yamled` writes through symlinks).
 
 ### Two entry points
 
-- `Resolve() (string, error)` — used by every load path. Hard-errors on misconfig (e.g., `$HOP_CONFIG` set but missing file; nothing resolves).
-- `ResolveWriteTarget() (string, error)` — used by `hop config init` and `hop config where`. Returns the path that *would* be used regardless of file existence; never hard-errors on missing file.
+- `Resolve() (string, error)` — used by every read path. Stats `$HOME/.config/hop/hop.yaml`; returns it if present, else a not-found error (or `$HOME`-unset error).
+- `ResolveWriteTarget() (string, error)` — used by `hop config init`, `hop config where`, and auto-init write commands (`hop add`, `hop clone <url>`). Returns `$HOME/.config/hop/hop.yaml` without statting it; errors only if `$HOME` is unset.
 
-### No fallback to legacy paths
+### No fallback to legacy or env-overridden paths
 
-The v0.0.1 search order (`$REPOS_YAML`, `$XDG_CONFIG_HOME/repo/repos.yaml`, `$HOME/.config/repo/repos.yaml`) has been **removed without a migration path**. A user with a v0.0.1 `repos.yaml` will see "no hop.yaml found" until they `cp` and edit it to the new schema and new path.
+There is no fallback chain — no `$HOP_CONFIG`, no `$XDG_CONFIG_HOME`, and no legacy `$REPOS_YAML` / `~/.config/repo/repos.yaml` paths. Setting `$HOP_CONFIG` or `$XDG_CONFIG_HOME` has no effect.
 
-### Hard error on `$HOP_CONFIG` set but file missing
+### Resolution scenarios
 
-If `$HOP_CONFIG` is set, the user has declared their intent. Falling through to the next candidate would silently mask config bugs (a typo in the path, a deleted file, a broken Dropbox sync).
+> **GIVEN** `$HOME=/Users/sahil` and `/Users/sahil/.config/hop/hop.yaml` exists
+> **WHEN** any subcommand needing config runs (even if `$HOP_CONFIG` or `$XDG_CONFIG_HOME` is set to another path)
+> **THEN** `/Users/sahil/.config/hop/hop.yaml` is loaded
 
-> **GIVEN** `$HOP_CONFIG=/nonexistent/path.yaml`
-> **WHEN** any subcommand needing config runs
-> **THEN** stderr shows: `hop: $HOP_CONFIG points to /nonexistent/path.yaml, which does not exist. Set $HOP_CONFIG to an existing file or unset it.`
-> **AND** exit code is 1
-> **AND** candidates 2 and 3 are NOT consulted
-
-Other resolution scenarios:
-
-> **GIVEN** `$HOP_CONFIG` is unset, `$XDG_CONFIG_HOME=/Users/sahil/.config`, and `/Users/sahil/.config/hop/hop.yaml` exists
-> **WHEN** any subcommand needing config runs
-> **THEN** that file is loaded
-> **AND** candidate 3 is not consulted
-
-> **GIVEN** all of `$HOP_CONFIG`, `$XDG_CONFIG_HOME` are unset, but `~/.config/hop/hop.yaml` exists
-> **WHEN** any subcommand needing config runs
-> **THEN** `~/.config/hop/hop.yaml` is loaded
-
-> **GIVEN** all three candidates resolve to nothing (no env vars, no file at `~/.config/hop/hop.yaml`)
-> **WHEN** any subcommand needing config runs
-> **THEN** stderr shows: `hop: no hop.yaml found. Set $HOP_CONFIG to a tracked file (e.g., a Dropbox path or a git-tracked dotfile), or run 'hop config init' to bootstrap one at $XDG_CONFIG_HOME/hop/hop.yaml.`
+> **GIVEN** `$HOME=/Users/sahil` and `/Users/sahil/.config/hop/hop.yaml` does not exist
+> **WHEN** any read subcommand runs
+> **THEN** stderr shows: `hop: no hop.yaml found at /Users/sahil/.config/hop/hop.yaml. Run 'hop add -r ~/code' to build it from your existing clones, or 'hop config init' for a starter.`
 > **AND** exit code is 1
 
-> **NOTE**: `hop config init` and `hop config where` do **not** require an existing `hop.yaml`. They use `ResolveWriteTarget()` and run cleanly when the file is absent. All other subcommands require a loadable file.
+> **GIVEN** `$HOME` is unset
+> **WHEN** any subcommand needing config runs
+> **THEN** stderr shows: `hop: $HOME is not set; cannot locate config`
+> **AND** exit code is 1
+
+> **NOTE**: `hop config init` and `hop config where` do **not** require an existing `hop.yaml` — they use `ResolveWriteTarget()`. Write commands (`hop add`, `hop clone <url>`) auto-create a minimal skeleton when the fixed file is absent. Read commands require a loadable file.
 
 ## YAML Schema
 
@@ -179,19 +169,17 @@ Bootstrap a starter `hop.yaml`.
 
 ### Write target
 
-Uses `ResolveWriteTarget()` (same search order as `Resolve()`, but no `os.Stat` checks — returns the path that *would* be used):
-
-1. If `$HOP_CONFIG` is set: write to that path. (User has declared intent.)
-2. Else if `$XDG_CONFIG_HOME` is set: write to `$XDG_CONFIG_HOME/hop/hop.yaml`.
-3. Else: write to `$HOME/.config/hop/hop.yaml`.
+Uses `ResolveWriteTarget()`, which always returns `$HOME/.config/hop/hop.yaml` (no `os.Stat`, no env-var overrides).
 
 ### Behavior
 
-- If the target file already exists: refuse to overwrite. Print to stderr: `hop config init: <path> already exists. Delete it first or set $HOP_CONFIG to a different path.` Exit 1. The existing file is untouched.
+- If the target file already exists: refuse to overwrite. Print to stderr: `hop config init: <path> already exists. Delete it first to recreate it.` Exit 1. The existing file is untouched.
 - If the parent directory doesn't exist: create it (`os.MkdirAll`, mode 0755).
 - Write the embedded starter content. **Mode 0644.**
 - Print to stdout: `Created <path>`.
-- Print to stderr: `Edit the file to add your repos. Tip: set $HOP_CONFIG in your shell rc to point at a version-tracked location (a git-tracked dotfile, Dropbox, etc.) so this config moves with you across machines.`
+- Print to stderr:
+  - ``Edit the file to add your repos, or run `hop add -r <dir>` to populate from existing on-disk repos.``
+  - `Tip: to sync this config across machines, keep it in your dotfiles and symlink ~/.config/hop/hop.yaml to it.`
 - Exit 0.
 
 ### Embedded starter content
@@ -200,8 +188,8 @@ Stored at `src/internal/config/starter.yaml`, embedded via `//go:embed`. Self-bo
 
 ```yaml
 # hop config — locator and operations registry.
-# Edit to add repos. Tip: set $HOP_CONFIG to a tracked path (dotfiles, Dropbox)
-# so this config moves with you across machines.
+# Edit to add repos. Tip: to sync this config across machines, keep it in your
+# dotfiles and symlink ~/.config/hop/hop.yaml to it.
 #
 # Two ways to add a repo:
 #   1. Append a URL to a flat group (default) — convention applies:
@@ -213,7 +201,7 @@ config:
 
 repos:
   default:
-    - git@github.com:sahil87/hop.git    # the locator tool itself
+    - git@github.com:shllai/hop.git    # the locator tool itself
 
   # Example: vendor group with explicit dir override.
   # vendor:
@@ -226,19 +214,15 @@ The starter parses cleanly under the schema validator (verified by `TestStarterP
 
 ### Scenarios
 
-> **GIVEN** `$HOP_CONFIG` is unset, `~/.config/hop/hop.yaml` does not exist
+> **GIVEN** `$HOME=/Users/sahil` and `~/.config/hop/hop.yaml` does not exist
 > **WHEN** I run `hop config init`
 > **THEN** `~/.config/hop/hop.yaml` is created with mode 0644 containing the starter content
 > **AND** stdout shows `Created /Users/sahil/.config/hop/hop.yaml`
 > **AND** exit code is 0
 
-> **GIVEN** the same setup but `$XDG_CONFIG_HOME=/Users/sahil/.cfg`
+> **GIVEN** `$HOP_CONFIG=/tmp/test.yaml` or `$XDG_CONFIG_HOME=/tmp/xdg` is set, and `~/.config/hop/hop.yaml` does not exist
 > **WHEN** I run `hop config init`
-> **THEN** `/Users/sahil/.cfg/hop/hop.yaml` is created (parent dirs created if absent)
-
-> **GIVEN** `$HOP_CONFIG=/tmp/test.yaml` is set, `/tmp/test.yaml` does not exist
-> **WHEN** I run `hop config init`
-> **THEN** `/tmp/test.yaml` is created (parent `/tmp` already exists)
+> **THEN** those env vars are ignored and `$HOME/.config/hop/hop.yaml` is created
 
 > **GIVEN** `~/.config/hop/hop.yaml` already exists
 > **WHEN** I run `hop config init`
@@ -252,29 +236,17 @@ Print the resolved config write target on stdout. Renamed from v0.0.1's `hop con
 
 ### Behavior
 
-- Run the same `ResolveWriteTarget()` order as `init`.
+- Calls `ResolveWriteTarget()` (`$HOME/.config/hop/hop.yaml`).
 - Print the path that *would* be used to stdout (whether or not the file exists).
-- Exit 0 if a path resolves; exit 1 if nothing resolves at all (extremely rare — requires `$HOP_CONFIG` unset, `$XDG_CONFIG_HOME` unset, and `$HOME` unset).
+- Exit 0 if `$HOME` is set; exit 1 if `$HOME` is unset.
 - Never errors on missing file — it's a debug aid, not a load.
-
-> **NOTE**: This subcommand does NOT trigger the "$HOP_CONFIG set but file missing" hard error — `ResolveWriteTarget()` doesn't `os.Stat` candidate 1.
 
 ### Scenarios
 
-> **GIVEN** `$HOP_CONFIG=/tmp/foo.yaml`
-> **WHEN** I run `hop config where`
-> **THEN** stdout is `/tmp/foo.yaml`
-> **AND** exit code is 0 (regardless of whether `/tmp/foo.yaml` exists)
-
-> **GIVEN** `$HOP_CONFIG` is unset, `$XDG_CONFIG_HOME=/Users/sahil/.config`
+> **GIVEN** `$HOME=/Users/sahil` (regardless of `$HOP_CONFIG` or `$XDG_CONFIG_HOME`)
 > **WHEN** I run `hop config where`
 > **THEN** stdout is `/Users/sahil/.config/hop/hop.yaml`
-> **AND** exit code is 0
-
-> **GIVEN** all env vars unset, `$HOME=/Users/sahil`
-> **WHEN** I run `hop config where`
-> **THEN** stdout is `/Users/sahil/.config/hop/hop.yaml`
-> **AND** exit code is 0
+> **AND** exit code is 0 (whether or not the file exists)
 
 ## Comment-Preserving Writes (`hop clone <url>` auto-registration)
 
@@ -301,11 +273,11 @@ When `hop clone <url>` appends a URL to a group, the write goes through `interna
 ## Design Decisions
 
 1. **No caching.** The YAML is re-read on every invocation. Per Constitution Principle II — "No Database." The file is small (typically <1KB); re-parsing is cheap.
-2. **Hard error on `$HOP_CONFIG` set but file missing.** Setting an env var is intent. Silent fallthrough would mask config bugs. Diverges from "permissive search" in favor of fail-fast.
+2. **Single fixed path, zero env-var overrides.** `$HOME/.config/hop/hop.yaml` is identical across macOS/Linux and across interactive shells, daemons, CI, and agents (env vars set in `.zshrc` are absent in non-login contexts and silently fork config resolution). Dotfile sync uses a symlink at `~/.config/hop/hop.yaml` (preserved by write-through in `internal/yamled`).
 3. **Mode 0644 for the starter.** The file contains repo paths and public git URLs — no credentials. Treating it as sensitive (0600) would be theater.
 4. **Grouped schema instead of flat `dir → URLs`.** v0.0.1's flat schema (`~/code/sahil87: [...]`) coupled "where on disk" to "logical grouping" — every URL had to live under a directory key. The grouped schema lets `default:` use convention-driven paths (`<code_root>/<org>/<name>`) while named groups (`vendor:`, `experiments:`) override on a case-by-case basis. This reduces line noise for the common case (most repos go under `~/code/<org>/<name>`).
 5. **`code_root` defaults to `~`, not `~/code`.** The default is the most permissive — users on machines without a `~/code/` convention still get a sensible fallback (`~/<org>/<name>`). The starter `hop.yaml` sets `code_root: ~/code` explicitly; users who want the bare-`~` default can omit the field or delete that line.
-6. **`$HOP_CONFIG` replaces `$REPOS_YAML`.** No fallback to the legacy env var. The rename is a clean break — keeping both would have meant carrying two precedence chains forever for negligible benefit (the legacy env var was personal infrastructure, not a public contract).
+6. **No legacy fallback paths.** No `$HOP_CONFIG`, `$XDG_CONFIG_HOME`, or `$REPOS_YAML` compatibility shims — a clean fixed-path contract makes absence unambiguous so write commands can safely auto-init.
 7. **Schema validator is strict on top-level and group keys.** Unknown top-level fields, unknown group fields, and unknown `config.*` fields all hard-fail at load time. This catches typos (`Repos:`, `urs:`, `dir_:`) immediately rather than letting them silently no-op.
 8. **Self-bootstrapping starter content includes this repo's URL.** Trade-off: hardcodes one URL into the binary; benefit: a fresh user runs `hop` immediately after init and sees something work. The URL is also the canonical "how do I clone the tool that just bootstrapped me" reference.
 9. **Comment-preserving writes via a separate `internal/yamled` package.** `internal/config` validates and consumes; `yamled` produces a node tree, navigates, mutates, writes. Different responsibilities (validator vs. mutator) — keeping them separate lets each be tested independently and avoids tangling load-time validation with write-time edits.

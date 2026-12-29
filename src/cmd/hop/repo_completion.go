@@ -101,8 +101,8 @@ func completeRepoNames(cmd *cobra.Command, args []string, toComplete string) ([]
 			if _, collides := subNames[repo.Name]; !collides {
 				if state, err := cloneState(repo.Path); err == nil && state == stateAlreadyCloned {
 					if entries, err := listWorktrees(context.Background(), repo.Path); err == nil && len(entries) >= 2 {
-						out := make([]string, 0, 1+len(entries))
-						out = append(out, repo.Name)
+						out := make([]string, 0, len(names)+len(entries))
+						out = append(out, names...)
 						for _, e := range entries {
 							out = append(out, repo.Name+"/"+e.Name)
 						}
@@ -155,16 +155,39 @@ func completeWorktreeCandidates(toComplete string) ([]string, cobra.ShellCompDir
 }
 
 // completeCloneArg is the ValidArgsFunction for `hop clone`. The clone
-// positional accepts either a repo name OR a git URL, so we suppress
-// completion once the user has typed something that looks URL-shaped — repo
-// names won't help them past that point. We also suppress when --all is set,
-// since `clone --all` ignores any positional argument.
+// positional accepts a repo name, a configured group name, or a git URL, so we
+// offer both group names (including empty groups) and repo names deduplicated
+// in source order, and suppress completion once the user has typed something
+// URL-shaped, passed --all, or moved past the first positional.
 func completeCloneArg(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if looksLikeURL(toComplete) {
+	if len(args) >= 1 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	if looksLikeURL(toComplete) || strings.Contains(toComplete, "/") {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	if all := cmd.Flag("all"); all != nil && all.Changed {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	return completeRepoNames(cmd, args, toComplete)
+	cfg, rs, err := loadConfigAndRepos()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	seen := make(map[string]struct{}, len(cfg.Groups)+len(rs))
+	out := make([]string, 0, len(cfg.Groups)+len(rs))
+	for _, g := range cfg.Groups {
+		if _, ok := seen[g.Name]; ok {
+			continue
+		}
+		seen[g.Name] = struct{}{}
+		out = append(out, g.Name)
+	}
+	for _, r := range rs {
+		if _, ok := seen[r.Name]; ok {
+			continue
+		}
+		seen[r.Name] = struct{}{}
+		out = append(out, r.Name)
+	}
+	return out, cobra.ShellCompDirectiveNoFileComp
 }

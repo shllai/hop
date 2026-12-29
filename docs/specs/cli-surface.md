@@ -13,7 +13,7 @@
 | `hop <name> where` | `<name> where` | Resolve `<name>` and print absolute path on stdout. Replaces v0.x's top-level `hop where <name>` subcommand (removed). `<name>` accepts the `/<wt-name>` suffix — `hop <name>/<wt> where` prints the worktree's absolute path. | 0 selected, 1 no match / worktree not found / wt missing / wt list failure, 2 empty LHS/RHS, 130 cancelled |
 | `hop <name> open` | `<name> open` | Resolve `<name>`, then exec `wt open <path>` (positional path arg, no chdir, stdio fully inherited). wt presents its interactive app menu directly to the user's terminal. The cd-handoff for "Open here" lives in the shim's unified `WT_CD_FILE` side-channel: the shim's `_hop_passthrough` exports `WT_CD_FILE` pointing at a temp file on the binary invocation, and cds there if wt wrote a path. The binary is a transparent passthrough — emits no stdout. `open` is classified PASSTHROUGH by `--shim-plan`. wt is a Homebrew formula dependency (`depends_on "sahil87/tap/wt"`). `<name>` accepts the `/<wt-name>` suffix — wt opens its app menu targeting the worktree's path. | wt's exit code on completion; 1 if wt is missing or resolution fails; 130 fzf cancelled |
 | `hop <name> <tool> [args...]` | (shim, tool-form) | Tool-form is native grammar: any action token that is not a builtin verb (`cd`/`where`/`open`) or batch verb (`pull`/`push`/`sync`) is classified `RUN_IN_PARENT\n<path>` by `--shim-plan`. The shim cds to `<path>`, then runs the user's literal `<tool> [args...]` in the parent shell — so PATH binaries, aliases, and functions all resolve. The binary itself does NOT exec the tool (no shell-injection surface — Constitution I); invoked directly it errors with the tool-form hint. `<name>` accepts the `/<wt-name>` suffix (e.g., `hop webapp/feat-x cursor .`). | tool's exit code (in the parent shell); 2 if invoked directly on the binary; 1 if `<name>` fails to resolve |
-| `hop clone [<name>] \| --all` | optional `<name>` or `--all` | Clone single (resolved) or all missing repos | 0 success, 1 path conflict, non-zero on git failure |
+| `hop clone [<name> \| <group>] \| --all` | optional `<name>`, `<group>`, or `--all` | Clone a single repo (resolved), every missing repo in a named group (exact case-sensitive group match via `resolveTargets`, group before repo name), or all missing repos (`--all`). `--group` is rejected (exit 2) on non-URL forms. | 0 success, 1 path conflict / git failure / batch `failed > 0`, 2 `--group` on non-URL form, 3 no TTY on ambiguous/bare picker, 130 fzf cancelled |
 | `hop clone <url>` | 1 (URL form, detected by `looksLikeURL`) | Ad-hoc clone with auto-registration. Flags: `--group`, `--no-add`, `--no-cd`, `--name`. Prints the landed path on stdout AND (when `WT_CD_FILE` is set by the shim) writes it to that side-channel so the parent shell cds on success. | 0 success, 1 missing group / path conflict / git failure |
 | `hop <selection> pull` | `<selection> pull` | Action token (no longer a subcommand). Wraps `git pull` over a single repo/worktree (substring `Name` match), every cloned repo in a named group (exact group match), or `--all`. Per-call 10-minute `cloneTimeout` via `proc.RunCapture`. stdout empty; per-repo `pull: <name> ✓ <last-line>` / `pull: <name> ✗ <err>` and `skip: <name> not cloned` go to stderr; batch summary `summary: pulled=N skipped=M failed=K`. `git` missing emits `gitMissingHint` once and aborts the batch. Classified PASSTHROUGH by `--shim-plan` (the binary owns the fan-out). | 0 success / batch with `failed == 0`; 1 single-repo not-cloned, single failure, batch failed > 0, git missing, fzf missing; 2 usage error; 130 fzf cancelled |
 | `hop <selection> push` | `<selection> push` | Action token. Wraps `git push` over a single repo/worktree, a named group, or `--all`. Same resolution rules as `pull` — delegates to the shared `resolveTargets` resolver and `runBatch` helper. stdout empty; per-repo `push: <name> ✓ <last-line>` / `push: <name> ✗ <err>` and `skip: <name> not cloned` go to stderr; batch summary `summary: pushed=N skipped=M failed=K`. No `--force`, no `--set-upstream` — Constitution III; reach for `hop <name> git push --force` for nuanced single-repo cases. | 0 success / batch with `failed == 0`; 1 single-repo not-cloned, single failure, batch failed > 0, git missing, fzf missing; 2 usage error; 130 fzf cancelled |
@@ -41,7 +41,7 @@ Used by `hop` (the `--shim-plan` `CD`/`RUN_IN_PARENT` path), `hop <name> where`,
 
 0. **Worktree-suffix pre-step**: if `<name>` contains a `/`, split on the **first** `/` (repo names from `hop.yaml` are URL basenames and never contain `/`, so first-split is unambiguous even when wt worktree names themselves contain `/`). Empty LHS → exit 2 with `hop: empty repo name before '/'`; empty RHS → exit 2 with `hop: empty worktree name after '/'`. Otherwise, recurse on the LHS (steps 1-5 below) to resolve a repo, then run the worktree-resolution sub-step (described below).
 1. Build the list of all known repos from `hop.yaml`. Each entry has `(Name, Group, Dir, URL, Path)`. The list preserves YAML source order (groups in `cfg.Groups` order, URLs within each group in source order).
-2. If `<name>` is non-empty: filter by case-insensitive substring match on `Name` (not Path, not URL, not Group).
+2. If `<name>` is non-empty: first check exact case-sensitive `Name` equality (`r.Name == <name>`). If **exactly 1** repo matches identically, return it directly without invoking fzf (so `hexokit` wins over `hexokit-website`). Otherwise (0 exact matches, OR 2+ cross-group exact collisions), filter by case-insensitive substring match on `Name` (not Path, not URL, not Group).
 3. If exactly **1 match**: return it directly without invoking fzf.
 4. Otherwise (0 matches OR 2+ matches): invoke fzf with these flags, piping the **full repo list** (not the filtered subset) on stdin so the user can clear the query inside fzf to browse all repos:
    ```
@@ -101,11 +101,19 @@ When two or more repos share the same `Name` across different groups, the displa
 > **AND** stdout is the absolute path to that repo
 > **AND** exit code is 0
 
-#### Ambiguous substring match (`hop <name> where`)
+#### Exact name match wins over substring (`hop <name> where`)
 
 > **GIVEN** `hop.yaml` has repos `webapp` and `webapp-shared`
 > **WHEN** I run `hop webapp where`
-> **THEN** fzf opens with both candidates filtered (`--query webapp`)
+> **THEN** fzf is NOT invoked (exact case-sensitive name match wins when unique)
+> **AND** stdout is the absolute path to `webapp`
+> **AND** exit code is 0
+
+#### Ambiguous substring match (`hop <name> where`)
+
+> **GIVEN** `hop.yaml` has repos `webapp` and `webapp-shared`
+> **WHEN** I run `hop web where`
+> **THEN** fzf opens with both candidates filtered (`--query web`)
 > **AND** if the user picks one, exit code 0
 > **AND** if the user cancels (Esc), exit code 130
 
@@ -223,6 +231,28 @@ Classification (first match wins):
 > **GIVEN** the same resolution, but `~/code/foo` exists and is NOT a git repo
 > **WHEN** I run `hop clone foo`
 > **THEN** stderr shows `hop clone: ~/code/foo exists but is not a git repo`
+> **AND** exit code is 1
+
+#### `hop clone <group>`
+
+Uses the shared `resolveTargets` resolver (exact, case-sensitive group match before repo-name matching) and the shared `cloneBatch` helper used by `hop clone --all`. Batch clones emit nothing to stdout and do not write `WT_CD_FILE` (no `cd`). Passing `--group` with any non-URL form (`hop clone --group shllai`, `hop clone --group shllai foo`, `hop clone --all --group shllai`) exits 2 with `hop clone: --group is only valid with <url>. To clone a group, run: hop clone <group>`.
+
+> **GIVEN** `hop.yaml` defines group `shllai` with 3 repos (1 already cloned, 2 missing) and group `other` with 1 missing repo
+> **WHEN** I run `hop clone shllai` (with or without a TTY)
+> **THEN** stderr shows `clone:` lines for the 2 missing `shllai` repos and a `skip:` line for the cloned repo
+> **AND** the `other` group's repo is untouched
+> **AND** stdout is empty (no `cd`)
+> **AND** the final stderr line is `summary: cloned=2 skipped=1 failed=0`
+> **AND** exit code is 0
+
+> **GIVEN** `hop.yaml` defines an empty group `sandbox` (no URLs)
+> **WHEN** I run `hop clone sandbox`
+> **THEN** stdout is empty, stderr is `summary: cloned=0 skipped=0 failed=0`, and exit code is 0
+
+> **GIVEN** group `shllai` has 3 missing repos and the 2nd target path exists as a non-git directory
+> **WHEN** I run `hop clone shllai`
+> **THEN** the 1st and 3rd repos are cloned, the 2nd emits `hop clone: <path> exists but is not a git repo`
+> **AND** the final stderr line is `summary: cloned=2 skipped=0 failed=1`
 > **AND** exit code is 1
 
 #### `hop clone --all`
@@ -429,7 +459,7 @@ Version comparison MUST normalize the leading `v` — the binary reports version
 > **AND** stderr's skipped breakdown counts it
 > **AND** the URL is NOT rendered into the YAML
 
-> **GIVEN** no `hop.yaml` exists at the resolved path (and `$HOP_CONFIG` is unset)
+> **GIVEN** no `hop.yaml` exists at the fixed path `$HOME/.config/hop/hop.yaml`
 > **WHEN** I run `hop config scan ~/code`
 > **THEN** stderr shows `hop config scan: no hop.yaml found at <ResolveWriteTarget>.` followed by `Run 'hop config init' first, then re-run scan.`
 > **AND** exit code is 1
@@ -457,7 +487,7 @@ Subcommands that don't need a tool MUST work without it. Examples:
 
 `hop -h | --help | help` emits help text to stdout. Cobra renders the help; the `Usage:` table and `Notes:` block come from `rootLong` in `src/cmd/hop/root.go`. Top-level structure mirrors the inventory table above.
 
-The `Usage:` block enumerates (in this order): `hop`, `hop <name>`, `hop <name>/<wt>`, `hop <name> cd`, `hop <name> where`, `hop <name> open`, `hop <name> git pull`, `hop <name> code .`, `hop <name> p`, `hop <name> pull`, `hop <name> push`, `hop <name> sync`, `hop <group> pull`, `hop --all pull`, `hop --all sync`, `hop clone <name>`, `hop clone <url>`, `hop clone --all`, `hop clone`, `hop ls`, `hop add <dir>`, `hop rm [<name>]`, `hop shell-init <shell>`, `hop config init`, `hop config where`, `hop config print`, `hop config scan <dir>`, `hop update`, `hop -h | --help`, `hop -v | --version`.
+The `Usage:` block enumerates (in this order): `hop`, `hop <name>`, `hop <name>/<wt>`, `hop <name> cd`, `hop <name> where`, `hop <name> open`, `hop <name> git pull`, `hop <name> code .`, `hop <name> p`, `hop <name> pull`, `hop <name> push`, `hop <name> sync`, `hop <group> pull`, `hop --all pull`, `hop --all sync`, `hop clone <name>`, `hop clone <group>`, `hop clone <url>`, `hop clone --all`, `hop clone`, `hop ls`, `hop add <dir>`, `hop rm [<name>]`, `hop shell-init <shell>`, `hop config init`, `hop config where`, `hop config print`, `hop config scan <dir>`, `hop update`, `hop -h | --help`, `hop -v | --version`.
 
 The `Notes:` block in `rootLong` documents:
 - `hop <name>` and `hop <name> cd` require shell integration (a binary can't change its parent shell's cwd). Without it, use `cd "$(hop <name> where)"`.
@@ -503,7 +533,7 @@ The `--shim-plan` classifier bypasses cobra entirely and uses `os.Exit` directly
 2. **Bare-name dispatch (`hop <name>` 1 arg) is shorthand for `hop <name> cd` (Option B2).** Both are shell-only — the binary errors with a hint. This enforces the invariant that any `hop <subform>` either errors in the binary or works in both layers — never two different effects sharing one syntax. The pre-flip behavior (binary printed the path; shim cd'd) was the asymmetry this change eliminates.
 3. **`fzf` is invoked lazily, not preflighted.** Subcommands that don't need fzf (`hop ls`, `hop shell-init zsh`, `hop config *`, exact-match resolutions) work without it installed. This matters for minimal environments and CI.
 4. **`--shim-plan` bypasses cobra rather than using `cobra.Command{DisableFlagParsing: true}`.** Pre-Execute argv inspection is a single small function (`extractShimPlan`); the alternative would entangle every flag-parsing path with action-token-aware logic. Unit tests cover the classification without spawning the binary (`shim_plan_test.go`). This replaced the former `-R` flag + `extractDashR` argv split (gyo0): tool-form is now native grammar dispatched via the shim's `RUN_IN_PARENT` plan, not a binary `-R` exec.
-5. **Match algorithm is substring-on-`Name` only.** Not Path, not URL, not Group. Simple, predictable, matches the bash original. Group disambiguation is a display-time concern only (`buildPickerLines` adds `[<group>]` suffix when names collide across groups).
+5. **Match algorithm is exact-then-substring on `Name` only.** Not Path, not URL, not Group. A unique case-sensitive exact `Name` match wins before falling back to case-insensitive substring matching (so `hexokit` resolves directly even when `hexokit-website` exists, while cross-group duplicate names still fall through to fzf). Group disambiguation is a display-time concern only (`buildPickerLines` adds `[<group>]` suffix when names collide across groups).
 6. **The `where` verb is the explicit path-printer.** Used as `hop <name> where` (top-level repo-verb form) and `hop config where` (config namespace). The top-level `where` *subcommand* (v0.x's `hop where <name>`) was removed — `hop <name> where` is the replacement; the verb survives, the subcommand position does not. Both answer "where does this resolve to?" The v0.0.1 names (`path`, `config path`) lacked voice-fit with the new binary name and were renamed without aliases (no migration path; the rename was a clean break for v0.x).
 7. **`hop clone <url>` infers form from argument shape.** `looksLikeURL` (contains `://` OR (`@` AND `:`)) splits URL form from name form. This keeps `clone` to one verb rather than `clone-url` / `clone-name`. URLs of registered repos still go through name form via `hop clone <name>` — there's no ambiguity because the URL form requires an actual URL shape.
 8. **Auto-registration on `hop clone <url>` is opt-out, not opt-in.** The default behavior for an ad-hoc URL clone is "I want this in my registry"; `--no-add` is the escape valve. This matches the dominant use case (try a new repo → keep it). The YAML write is comment-preserving (via `internal/yamled`) so registration doesn't trash hand-curated comments.
