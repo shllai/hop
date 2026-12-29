@@ -125,45 +125,53 @@ When `cmd.Flags().Changed("group")` is true and the invocation is NOT the URL fo
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `Repos.MatchOne` returns the single repo when exactly one repo has `r.Name == query` (case-sensitive), and returns all case-insensitive substring matches when 0 or 2+ repos match exactly
-- [ ] A-002 R2: `hop clone <group>` resolves exact, case-sensitive group names via `resolveTargets` (group before repo name) and executes through `cloneBatch` shared with `hop clone --all`
-- [ ] A-003 R2: `cloneBatch` emits per-repo `clone:`/`skip:`/error lines and `summary: cloned=N skipped=M failed=K` to stderr, emits nothing to stdout, does not write `WT_CD_FILE`, and exits 1 iff `failed > 0`
-- [ ] A-004 R3: `hop clone` with `--group` on any non-URL form exits 2 with the hint pointing to `hop clone <group>` without invoking fzf or cloning
-- [ ] A-005 R4: `completeCloneArg` emits configured group names (including empty groups) and repo names without duplicates, and suppresses on URL prefix, `--all`, or 2nd positional
-- [ ] A-006 R5: `hop clone --help`, `docs/specs/cli-surface.md`, `docs/site/skill.md` + `src/cmd/hop/skill.md`, `docs/site/workflows.md`, and `README.md` document `hop clone <group>`, `--group` rejection, and exact-name match precedence, with `hop --all clone` corrected to `hop clone --all`
-- [ ] A-007 R6: `docs/specs/config-resolution.md` documents the fixed `$HOME/.config/hop/hop.yaml` path with no `$HOP_CONFIG`/`$XDG_CONFIG_HOME` override claims, and stale `$HOP_CONFIG` wording is removed from `docs/specs/cli-surface.md`
+- [x] A-001 R1: `Repos.MatchOne` returns the single repo when exactly one repo has `r.Name == query` (case-sensitive), and returns all case-insensitive substring matches when 0 or 2+ repos match exactly
+- [x] A-002 R2: `hop clone <group>` resolves exact, case-sensitive group names via `resolveTargets` (group before repo name) and executes through `cloneBatch` shared with `hop clone --all`
+- [x] A-003 R2: `cloneBatch` emits per-repo `clone:`/`skip:`/error lines and `summary: cloned=N skipped=M failed=K` to stderr, emits nothing to stdout, does not write `WT_CD_FILE`, and exits 1 iff `failed > 0`
+- [x] A-004 R3: `hop clone` with `--group` on any non-URL form exits 2 with the hint pointing to `hop clone <group>` without invoking fzf or cloning
+- [x] A-005 R4: `completeCloneArg` emits configured group names (including empty groups) and repo names without duplicates, and suppresses on URL prefix, `--all`, or 2nd positional
+- [x] A-006 R5: `hop clone --help`, `docs/specs/cli-surface.md`, `docs/site/skill.md` + `src/cmd/hop/skill.md`, `docs/site/workflows.md`, and `README.md` document `hop clone <group>`, `--group` rejection, and exact-name match precedence, with `hop --all clone` corrected to `hop clone --all`
+- [x] A-007 R6: `docs/specs/config-resolution.md` documents the fixed `$HOME/.config/hop/hop.yaml` path with no `$HOP_CONFIG`/`$XDG_CONFIG_HOME` override claims, and stale `$HOP_CONFIG` wording is removed from `docs/specs/cli-surface.md`
 
 ### Behavioral Correctness
 
-- [ ] A-008 R1: `completeRepoNames`'s root eager worktree expansion preserves sibling repos (e.g., `hexokit-website`) when an exact match (`hexokit`) triggers `<repo>/<wt>` expansion
-- [ ] A-009 R2: Existing `hop clone <name>`, `hop clone <url>` (including `--group`, `--no-add`, `--no-cd`, `--name`), `hop clone --all`, and bare `hop clone` behaviors remain unchanged
+- [x] A-008 R1: `completeRepoNames`'s root eager worktree expansion preserves sibling repos (e.g., `hexokit-website`) when an exact match (`hexokit`) triggers `<repo>/<wt>` expansion
+- [x] A-009 R2: Existing `hop clone <name>`, `hop clone <url>` (including `--group`, `--no-add`, `--no-cd`, `--name`), `hop clone --all`, and bare `hop clone` behaviors remain unchanged
 
 ### Scenario Coverage
 
-- [ ] A-010 R1: Tests cover exact match beating substring (`hexokit` vs `hexokit-website`), cross-group exact collision remaining ambiguous, case-mismatch falling through to substring, `resolveByName` under no TTY, and root eager completion with sibling repo
-- [ ] A-011 R2: Tests cover `hop clone <group>` with mixed missing/cloned local bare repos, empty group (0/0/0 summary, exit 0), middle failure continuing batch (exit 1), group-over-repo precedence, case-sensitive group mismatch, no TTY, and empty stdout / untouched `WT_CD_FILE`
-- [ ] A-012 R3: Tests cover `--group` rejected on bare `hop clone --group <g>`, `hop clone --group <g> <name>`, and `hop clone --all --group <g>` (exit 2), while `hop clone --group <g> <url>` still succeeds
-- [ ] A-013 R4: Tests cover `hop clone` tab completion returning group names (including empty groups) + repo names with deduplication
+- [x] A-010 R1: Tests cover exact match beating substring (`hexokit` vs `hexokit-website`), cross-group exact collision remaining ambiguous, case-mismatch falling through to substring, `resolveByName` under no TTY, and root eager completion with sibling repo
+- [x] A-011 R2: Tests cover `hop clone <group>` with mixed missing/cloned local bare repos, empty group (0/0/0 summary, exit 0), middle failure continuing batch (exit 1), group-over-repo precedence, case-sensitive group mismatch, no TTY, and empty stdout / untouched `WT_CD_FILE`
+- [x] A-012 R3: Tests cover `--group` rejected on bare `hop clone --group <g>`, `hop clone --group <g> <name>`, and `hop clone --all --group <g>` (exit 2), while `hop clone --group <g> <url>` still succeeds
+- [x] A-013 R4: Tests cover `hop clone` tab completion returning group names (including empty groups) + repo names with deduplication
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R2: Missing `git` during `cloneBatch` prints `gitMissingHint` once and aborts returning `errSilent`; `errFzfMissing` from `resolveTargets` prints `fzfMissingHint` and returns `errSilent`
+- [x] A-014 R2: Missing `git` during `cloneBatch` prints `gitMissingHint` once and aborts returning `errSilent`; `errFzfMissing` from `resolveTargets` prints `fzfMissingHint` and returns `errSilent`
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New code follows surrounding package naming, error-handling (`errExitCode`/`errSilent`), and test fixture patterns (`HOME` isolation, local bare repos, no network)
-- [ ] A-016 No unnecessary duplication: `hop clone <group>` reuses `resolveTargets` (no second resolver) and shares `cloneBatch` with `cloneAll`
-- [ ] A-017 Code quality principles & anti-patterns: Functions stay focused (<=50 lines without clear reason), no magic strings duplicated, `test-alongside` satisfied and full `just test` passes
+- [x] A-015 Pattern consistency: New code follows surrounding package naming, error-handling (`errExitCode`/`errSilent`), and test fixture patterns (`HOME` isolation, local bare repos, no network)
+- [x] A-016 No unnecessary duplication: `hop clone <group>` reuses `resolveTargets` (no second resolver) and shares `cloneBatch` with `cloneAll`
+- [x] A-017 Code quality principles & anti-patterns: Functions stay focused (<=50 lines without clear reason), no magic strings duplicated, `test-alongside` satisfied and full `just test` passes
 
 ### Security
 
-- [ ] A-018 R2: All subprocess calls in `cloneBatch` continue routing through `internal/proc.Run` with `exec.CommandContext`, explicit argument slices, and `cloneTimeout` (Constitution Principle I)
+- [x] A-018 R2: All subprocess calls in `cloneBatch` continue routing through `internal/proc.Run` with `exec.CommandContext`, explicit argument slices, and `cloneTimeout` (Constitution Principle I)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `src/cmd/hop/repo_completion.go:57-66,99` (`isRoot := cmd.Parent() == nil` guard and non-root fallback branches in `completeRepoNames`) — `completeCloneArg` was the only non-root caller of `completeRepoNames`; now that it calls `loadConfigAndRepos` directly, `rootCmd` is the sole caller so the non-root branches are redundant.
+
+## Deferred Findings
+
+- should-fix — `src/cmd/hop/clone_test.go:531-541` — `reuse-existing-utility`: `initNamedBareRepo` duplicates `initBareRepo`'s (`src/cmd/hop/clone_test.go:230-251`) `git init --bare -b main` setup and omits its `exec.LookPath("git")` skip guard; `initBareRepo` can delegate to `initNamedBareRepo(t, dir, "source")` with the `LookPath` guard shared.
 
 ## Assumptions
 
