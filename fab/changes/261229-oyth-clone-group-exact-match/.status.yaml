@@ -1,0 +1,58 @@
+id: oyth
+name: 261229-oyth-clone-group-exact-match
+created: 2026-12-29T10:52:54Z
+created_by: sahil-noon
+change_type: feat
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 18
+    acceptance_completed: 18
+confidence:
+    certain: 6
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 90.8
+        reversibility: 93.3
+        competence: 93.3
+        disambiguation: 92.5
+stage_metrics:
+    intake: {started_at: "2026-12-29T10:52:54Z", driver: fab-proceed, iterations: 1, completed_at: "2026-12-29T10:54:52Z", first_started_at: "2026-12-29T10:52:54Z", active_s: 50}
+    apply: {started_at: "2026-12-29T10:54:52Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:02:21Z", first_started_at: "2026-12-29T10:54:52Z", active_s: 449}
+    review: {started_at: "2026-12-29T11:02:21Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:07:49Z", first_started_at: "2026-12-29T11:02:21Z", active_s: 328}
+    hydrate: {started_at: "2026-12-29T11:07:49Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:10:00Z", first_started_at: "2026-12-29T11:07:49Z", active_s: 131}
+    ship: {started_at: "2026-12-29T11:10:00Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:10:45Z", first_started_at: "2026-12-29T11:10:00Z", active_s: 45}
+prs:
+    - https://github.com/shllai/hop/pull/88
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 1101
+    deleted: 129
+    net: 972
+    excluding:
+        added: 573
+        deleted: 42
+        net: 531
+    tests:
+        added: 473
+        deleted: 0
+        net: 473
+    computed_at: "2026-12-29T11:10:45Z"
+    computed_at_stage: ship
+summary: Add group support to hop clone, reject --group on non-URL forms, and prefer unique case-sensitive exact repo name in MatchOne
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-29T11:10:45Z

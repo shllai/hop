@@ -715,3 +715,71 @@ func TestCompletionEagerWorktreeListErrorSilent(t *testing.T) {
 		t.Errorf("expected no hop-level stderr output on listWorktrees error, got %q", stderr.String())
 	}
 }
+
+// TestCompletionEagerWorktreePreservesSiblingRepos verifies that when an exact
+// repo match triggers eager worktree expansion (`hexokit` has 2+ worktrees),
+// sibling repos sharing the prefix (`hexokit-website`) remain in the returned
+// candidate slice so shell completion never hides them.
+func TestCompletionEagerWorktreePreservesSiblingRepos(t *testing.T) {
+	parent := t.TempDir()
+	for _, n := range []string{"hexokit", "hexokit-website"} {
+		if err := os.MkdirAll(filepath.Join(parent, n, ".git"), 0o755); err != nil {
+			t.Fatalf("mkdir %s/.git: %v", n, err)
+		}
+	}
+	yaml := fmt.Sprintf(`repos:
+  default:
+    dir: %s
+    urls:
+      - git@github.com:shllai/hexokit.git
+      - git@github.com:shllai/hexokit-website.git
+`, parent)
+	writeReposFixture(t, yaml)
+
+	withListWorktrees(t, func(ctx context.Context, repoPath string) ([]WtEntry, error) {
+		return []WtEntry{
+			{Name: "main", IsMain: true},
+			{Name: "feat-x"},
+		}, nil
+	})
+
+	gotCands, gotDir := completeRepoNames(newRootCmd(), nil, "hexokit")
+	wantCands := []string{"hexokit", "hexokit-website", "hexokit/main", "hexokit/feat-x"}
+	if !reflect.DeepEqual(gotCands, wantCands) {
+		t.Fatalf("candidates mismatch:\n  got:  %v\n  want: %v", gotCands, wantCands)
+	}
+	wantDir := cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
+	if gotDir != wantDir {
+		t.Fatalf("directive = %d, want %d", gotDir, wantDir)
+	}
+}
+
+// TestCompletionCloneOffersGroupsAndReposDeduplicated verifies that
+// `hop clone <TAB>` surfaces configured group names (including empty groups)
+// alongside repo names in source order without duplicating names shared by a
+// group and a repo.
+func TestCompletionCloneOffersGroupsAndReposDeduplicated(t *testing.T) {
+	yaml := `repos:
+  shllai:
+    dir: /tmp/test-clone-comp-shllai
+    urls:
+      - git@github.com:shllai/hop.git
+      - git@github.com:shllai/wt.git
+  sandbox: []
+  tools:
+    dir: /tmp/test-clone-comp-tools
+    urls:
+      - git@github.com:org/tools.git
+`
+	writeReposFixture(t, yaml)
+
+	stdout, _, err := runArgs(t, cobra.ShellCompRequestCmd, "clone", "")
+	if err != nil {
+		t.Fatalf("__complete clone: %v", err)
+	}
+	got := candidatesFrom(stdout.String())
+	want := []string{"shllai", "sandbox", "tools", "hop", "wt"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("clone completion candidates mismatch:\n  got:  %v\n  want: %v", got, want)
+	}
+}

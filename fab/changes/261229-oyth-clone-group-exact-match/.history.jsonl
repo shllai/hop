@@ -1,0 +1,19 @@
+{"action":"enter","driver":"fab-proceed","event":"stage-transition","stage":"intake","ts":"2026-12-29T10:52:54Z"}
+{"args":"Add group support to hop clone, exact-match precedence in MatchOne, reject --group on non-URL forms, and fix stale docs/specs","cmd":"fab-proceed","event":"command","ts":"2026-12-29T10:52:54Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T10:53:44Z"}
+{"action":"exit","duration_s":50,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-29T10:53:44Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T10:53:52Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T10:54:00Z"}
+{"cmd":"fab-switch","event":"command","ts":"2026-12-29T10:54:17Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-29T10:54:41Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-29T10:54:52Z"}
+{"action":"exit","driver":"fab-fff","duration_s":449,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-29T11:02:21Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-29T11:02:21Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"2a269496","rung":"pane","stage":"review","ts":"2026-12-29T11:03:37Z"}
+{"action":"end","cli":"pi","duration_s":232,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"2a269496","rung":"pane","stage":"review","state":"done","ts":"2026-12-29T11:07:29Z"}
+{"action":"exit","driver":"fab-fff","duration_s":328,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-29T11:07:49Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-29T11:07:49Z"}
+{"event":"review","result":"passed","ts":"2026-12-29T11:07:49Z"}
+{"action":"exit","driver":"fab-fff","duration_s":131,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-29T11:10:00Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-29T11:10:00Z"}
+{"action":"exit","driver":"git-pr","duration_s":45,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-29T11:10:45Z"}

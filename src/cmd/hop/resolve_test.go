@@ -760,3 +760,50 @@ func TestResolveByNameFzfOtherExitSurfacesError(t *testing.T) {
 		t.Errorf("expected a 'fzf failed' wrap for exit 2, got %v", err)
 	}
 }
+
+func TestResolveByNameExactMatchWinsOverSubstringNoTTY(t *testing.T) {
+	yaml := `repos:
+  default:
+    dir: /tmp/test-exact-match
+    urls:
+      - git@github.com:shllai/hexokit.git
+      - git@github.com:shllai/hexokit-website.git
+`
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+	withPickResolve(t, func(ctx context.Context, lines []string, query string) (string, error) {
+		t.Fatalf("pickResolve invoked for unique exact match 'hexokit'; want direct resolution")
+		return "", nil
+	})
+
+	got, err := resolveByName("hexokit")
+	if err != nil {
+		t.Fatalf("resolveByName(hexokit): %v", err)
+	}
+	if got.Name != "hexokit" || got.Path != "/tmp/test-exact-match/hexokit" {
+		t.Fatalf("got %+v, want hexokit at /tmp/test-exact-match/hexokit", got)
+	}
+}
+
+func TestResolveByNameCrossGroupExactCollisionStillNeedsPicker(t *testing.T) {
+	yaml := `repos:
+  default:
+    dir: /tmp/test-exact-dup-a
+    urls:
+      - git@github.com:org/tools.git
+  vendor:
+    dir: /tmp/test-exact-dup-b
+    urls:
+      - git@github.com:vendor/tools.git
+`
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+	withPickResolve(t, func(ctx context.Context, lines []string, query string) (string, error) {
+		t.Fatalf("pickResolve invoked with no TTY; want errNoTTY")
+		return "", nil
+	})
+
+	if _, err := resolveByName("tools"); !errors.Is(err, errNoTTY) {
+		t.Fatalf("expected errNoTTY for cross-group exact collision, got %v", err)
+	}
+}

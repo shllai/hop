@@ -1,5 +1,5 @@
 ---
-description: "Case-insensitive substring + fzf fallback algorithm feeding the `--shim-plan` classification; name-or-group resolution; plural selection (`--all`/group) semantics; group-suffix disambiguation in the picker"
+description: "Exact-then-substring + fzf fallback algorithm feeding `--shim-plan` classification; name-or-group resolution (`resolveTargets`) for batch verbs and `hop clone`; plural selection (`--all`/group) semantics; group-suffix disambiguation in the picker"
 type: memory
 ---
 # Match Resolution
@@ -8,14 +8,14 @@ Algorithm shared by every form that takes a `<selection>` argument: the `--shim-
 
 Under the selection-first grammar (gyo0), the `--shim-plan` classifier is the primary entry point: it resolves the selection to a single repo/worktree path for the `CD` plan (bare `hop <name>`, `hop <name> cd`) and the `RUN_IN_PARENT` plan (tool-form `hop <name> <tool>`). The `where`/`open` verbs reach `resolveByName` via the binary's `PASSTHROUGH` path instead.
 
-The `pull`/`push`/`sync` batch verbs (action tokens, not subcommands) use a richer resolver — `resolveTargets` — that prepends `--all` and exact group-name match steps in front of this same algorithm. See [Name-or-Group Resolution](#name-or-group-resolution) below.
+The `pull`/`push`/`sync` batch verbs (action tokens, not subcommands) and `hop clone <name|group>` use a richer resolver — `resolveTargets` — that prepends `--all` and exact group-name match steps in front of this same algorithm. See [Name-or-Group Resolution](#name-or-group-resolution) below.
 
 ## Algorithm
 
 1. **Pre-step — worktree-suffix split** (7eab): if `query` contains a `/`, split on the **first** `/`. Repo names from `hop.yaml` are URL basenames (single component, no `/`), so the first `/` unambiguously separates the LHS (repo) from the RHS (worktree name) even when wt worktree names themselves contain `/` (wt permits `/` in names). Empty LHS (`/<wt>`) → return `*errExitCode{code: 2, msg: "hop: empty repo name before '/'"}`; empty RHS (`<repo>/`) → return `*errExitCode{code: 2, msg: "hop: empty worktree name after '/'"}` — silent fallback to bare-repo resolution would hide typos and tab-completion artifacts. Otherwise, recurse on the LHS (step 2 onward) to resolve a `*repos.Repo`, then run the worktree-resolution sub-step (below). When no `/` is present, fall through to step 2 with the original query.
 2. `loadRepos()` reads `hop.yaml` (via `config.Resolve` → `config.Load` → `repos.FromConfig`) and returns the full `Repos` list, in YAML source order (groups in `cfg.Groups` order, URLs within each group in source order — yaml.v3 `yaml.Node` round-trip preserves this).
 3. If `query == ""` → skip step 4 and go straight to fzf with the full list (no `--query` flag). This handles bare `hop`, `hop clone` (no name), etc.
-4. If `query != ""` → filter via `Repos.MatchOne(query)`: case-insensitive substring on `Name` only (not Path, not URL).
+4. If `query != ""` → filter via `Repos.MatchOne(query)` (`src/internal/repos/repos.go`): checks exact case-sensitive `Name` equality (`r.Name == query`) alongside case-insensitive substring matching on `Name` only (not Path, not URL). If **exactly 1** repo matches `r.Name == query`, `MatchOne` returns that single repo (so `hexokit` resolves directly even when `hexokit-website` exists — oyth); if 0 or 2+ repos match exactly (e.g., cross-group name collisions), `MatchOne` returns all case-insensitive substring matches.
    - Exactly **1 match** → return it directly. Fzf is **not** invoked. (This is the path that works without fzf installed.)
    - 0 or 2+ matches → fall through to fzf, but the `--query` prefill differs by count (8v9h): **0 matches** → suppress the prefill (pass `""` to the picker) so fzf opens on the full browsable list rather than the user's dead query showing an empty `0/N` filtered picker; **2+ matches** → keep the query prefilled to narrow. `resolveByName` computes `fzfQuery := query` and resets it to `""` only when `len(candidates) == 0`.
 5. **TTY guard** (1x1u) — immediately before spawning fzf, `resolveByName` checks the package-level `isTTY()` seam (`tty.go`, `term.IsTerminal` on stdin). If there is **no controlling TTY** (an agent or CI script), it returns the `errNoTTY` sentinel instead of spawning fzf — mapped to **exit 3** (distinct from 130 fzf-cancel) by both `translateExit` and `shimResolveErr`. This single guard point covers every form that reaches `resolveByName`-via-fzf: bare `hop`, ambiguous/zero-match named resolution, `hop clone` (no name), and `hop rm <name>` with no usable single match. A **unique substring match short-circuits at step 4 before this guard**, so an agent can still resolve an unambiguous name with no terminal. See [Cancellation, missing fzf, and no-TTY](#cancellation-missing-fzf-and-no-tty).
@@ -90,9 +90,9 @@ For a **zero-match** query the prefill itself is also dropped (8v9h): rather tha
 
 ## Name-or-Group Resolution
 
-Used by the `pull`/`push`/`sync` batch verbs (via `batch_verb.go::runBatchVerb`). Implemented in `src/cmd/hop/resolve.go::resolveTargets(query string, all bool)`. Returns `(repos.Repos, resolveMode, error)` where `resolveMode` is `modeSingle` or `modeBatch` (callers switch on the mode for output formatting and exit-code policy — single-repo failure → exit 1; batch → exit 1 only if any failed).
+Used by the `pull`/`push`/`sync` batch verbs (via `batch_verb.go::runBatchVerb`) and by `hop clone` for non-URL positional queries (via `clone.go::newCloneCmd` — oyth). Implemented in `src/cmd/hop/resolve.go::resolveTargets(query string, all bool)`. Returns `(repos.Repos, resolveMode, error)` where `resolveMode` is `modeSingle` or `modeBatch` (callers switch on the mode for output formatting and exit-code policy — single-repo failure → exit 1; batch → exit 1 only if any failed).
 
-`resolveTargets` loads the **raw config** (`config.Resolve` → `config.Load`) so it can recognize group names that exist in `hop.yaml` even when their `urls:` list is null/empty (the projected `Repos` slice loses those because `FromConfig` only emits per-URL entries — so `hop <empty-group> pull` resolves as an empty batch rather than falling through to single-repo matching).
+`resolveTargets` loads the **raw config** via the shared `loadConfigAndRepos()` helper (`config.Resolve` → `config.Load` → `repos.FromConfig`, also shared by `loadRepos` and `completeCloneArg`) so it can recognize group names that exist in `hop.yaml` even when their `urls:` list is null/empty (the projected `Repos` slice loses those because `FromConfig` only emits per-URL entries — so `hop <empty-group> pull` and `hop clone <empty-group>` resolve as empty batches rather than falling through to single-repo matching).
 
 Resolution rules — first match wins:
 
@@ -100,7 +100,7 @@ Resolution rules — first match wins:
 2. **Exact group-name match** (case-sensitive) — `hasConfiguredGroup(cfg, query)` scans `cfg.Groups` for a group whose `Name == query`. On a match, return every projected repo whose `r.Group == query`; mode is `modeBatch`. Case-sensitivity matches `findGroup`'s contract in `clone.go` and `internal/config`'s YAML schema (group keys are user-curated identifiers; `vendor` does NOT match `Vendor`). `hasConfiguredGroup` is also the seam the `--shim-plan` classifier reuses (`shim_plan.go::isConfiguredGroupName`) to decide singular-vs-plural selection.
 3. **Substring repo-name match** — fall through to `resolveByName` (case-insensitive substring on `Name` with fzf for ambiguous/zero matches; fzf cancellation maps to `errFzfCancelled` → exit 130, fzf-missing maps to `errFzfMissing` so callers emit `fzfMissingHint`). Returns a one-element `repos.Repos`; mode is `modeSingle`.
 
-The simpler `resolveByName` (and its cobra wrapper `resolveOne`) is still used by the `--shim-plan` classifier's `CD`/`RUN_IN_PARENT` path resolution, `hop` (bare picker), `hop <name> where`, `hop clone`'s repo-name argument, and `hop rm <name>` (the positional path — it **strips any `/<worktree>` suffix off `name` first** (`strings.Index(name, "/")`), then calls `resolveOne(cmd, repoName)` and removes the resolved repo directly via `yamled.RemoveURL`, skipping the picker; the suffix is discarded because removal targets a whole registry entry and worktrees are not registry entries — this is the one consumer that intentionally bypasses the worktree-resolution sub-step rather than honoring the suffix). Those forms have a single-repo contract — there is no group concept, no `--all`, so there is nothing to add to the algorithm.
+The simpler `resolveByName` (and its cobra wrapper `resolveOne`) is still used by the `--shim-plan` classifier's `CD`/`RUN_IN_PARENT` path resolution, `hop` (bare picker), `hop <name> where`, bare `hop clone` (0 args), and `hop rm <name>` (the positional path — it **strips any `/<worktree>` suffix off `name` first** (`strings.Index(name, "/")`), then calls `resolveOne(cmd, repoName)` and removes the resolved repo directly via `yamled.RemoveURL`, skipping the picker; the suffix is discarded because removal targets a whole registry entry and worktrees are not registry entries — this is the one consumer that intentionally bypasses the worktree-resolution sub-step rather than honoring the suffix). Those forms have a single-repo contract — there is no group concept, no `--all`, so there is nothing to add to the algorithm.
 
 ### Plural selection
 
@@ -130,6 +130,18 @@ When a positional argument exactly equals a group name AND also (case-insensitiv
 3. **Resolver returns a `mode` so callers switch on output and exit-code semantics.**
    - *Why*: Without an explicit mode return, each subcommand would re-derive batch-vs-single from `len(targets)`, but a single-mode-with-1-repo case (a unique substring match) needs different exit-code policy than a batch-mode-with-1-repo (a group with one cloned member). The mode keeps the per-subcommand code paths free of `--all` / group-detection leakage.
    - *Introduced by*: xj3k
+
+4. **Case-sensitive exact `Name` match wins before substring fallback in `Repos.MatchOne`.**
+   - **Decision**: Collect case-sensitive exact matches (`r.Name == query`) alongside case-insensitive substring matches; return the single exact match when `len(exact) == 1`, else return all substring matches.
+   - **Why**: Resolves prefix/substring collisions (`hexokit` vs `hexokit-website`) without fzf or TTY failure while staying consistent with hop's case-sensitive exact matching for groups and worktrees and preserving `[group]` disambiguation when two groups contain repos with identical names.
+   - **Rejected**: Case-insensitive exact match (diverges from group/worktree exact-match case-sensitivity and alters case-mismatch queries like `"REPO"` against `["repo", "Repos-shared"]`).
+   - *Introduced by*: 261229-oyth-clone-group-exact-match
+
+5. **Reject `--group` on non-URL `hop clone` forms with exit 2.**
+   - **Decision**: Check `cmd.Flags().Changed("group")` on every non-URL branch in `newCloneCmd` and exit 2 with `hop clone: --group is only valid with <url>. To clone a group, run: hop clone <group>`.
+   - **Why**: Prevents the silent footgun where `hop clone --group <g>` ignores the flag and opens fzf over all repos (or exits 3 without a TTY), steering users directly to `hop clone <group>`.
+   - **Rejected**: Silently ignoring `--group` on non-URL forms.
+   - *Introduced by*: 261229-oyth-clone-group-exact-match
 
 ### Reusable Pattern
 

@@ -524,3 +524,323 @@ func TestCloneURLPathConflict(t *testing.T) {
 		t.Errorf("expected default.urls empty, got %v", urls)
 	}
 }
+
+// initNamedBareRepo creates a local bare git repo at <dir>/<name>.git and
+// returns its file:// URL so clone tests can exercise real git clones without
+// network access.
+func initNamedBareRepo(t *testing.T, dir, name string) string {
+	t.Helper()
+	srcPath := filepath.Join(dir, name+".git")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "init", "--bare", "-b", "main", srcPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare %s: %v\noutput: %s", name, err, out)
+	}
+	return "file://" + srcPath
+}
+
+func TestCloneGroupMixedMissingAndCloned(t *testing.T) {
+	bareDir := t.TempDir()
+	uAlpha := initNamedBareRepo(t, bareDir, "alpha")
+	uBeta := initNamedBareRepo(t, bareDir, "beta")
+	uGamma := initNamedBareRepo(t, bareDir, "gamma")
+	uOther := initNamedBareRepo(t, bareDir, "other-repo")
+
+	shllaiDir := t.TempDir()
+	otherDir := t.TempDir()
+
+	// Pre-clone alpha so the group has a mix of cloned and missing repos.
+	if err := os.MkdirAll(filepath.Join(shllaiDir, "alpha", ".git"), 0o755); err != nil {
+		t.Fatalf("setup alpha: %v", err)
+	}
+
+	yaml := "repos:\n" +
+		"  shllai:\n" +
+		"    dir: " + shllaiDir + "\n" +
+		"    urls:\n" +
+		"      - " + uAlpha + "\n" +
+		"      - " + uBeta + "\n" +
+		"      - " + uGamma + "\n" +
+		"  other:\n" +
+		"    dir: " + otherDir + "\n" +
+		"    urls:\n" +
+		"      - " + uOther + "\n"
+	writeReposFixture(t, yaml)
+
+	// No TTY + WT_CD_FILE set: batch must succeed with no TTY, print nothing
+	// to stdout, and never write WT_CD_FILE.
+	withIsTTY(t, false)
+	cdFile := filepath.Join(t.TempDir(), "cd-target")
+	t.Setenv("WT_CD_FILE", cdFile)
+
+	stdout, stderr, err := runArgs(t, "clone", "shllai")
+	if err != nil {
+		t.Fatalf("clone shllai: %v\nstderr: %s", err, stderr.String())
+	}
+	if stdout.String() != "" {
+		t.Errorf("expected empty stdout for group batch, got %q", stdout.String())
+	}
+	if _, statErr := os.Stat(cdFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("expected WT_CD_FILE untouched by batch clone, stat err = %v", statErr)
+	}
+	gotErr := stderr.String()
+	if !strings.Contains(gotErr, "skip: already cloned at "+filepath.Join(shllaiDir, "alpha")) {
+		t.Errorf("expected skip line for alpha, got:\n%s", gotErr)
+	}
+	if !strings.Contains(gotErr, "summary: cloned=2 skipped=1 failed=0") {
+		t.Errorf("expected summary cloned=2 skipped=1 failed=0, got:\n%s", gotErr)
+	}
+	for _, name := range []string{"beta", "gamma"} {
+		if _, err := os.Stat(filepath.Join(shllaiDir, name, ".git")); err != nil {
+			t.Errorf("expected %s cloned: %v", name, err)
+		}
+	}
+	// Repo in `other` group must NOT have been cloned.
+	if _, err := os.Stat(filepath.Join(otherDir, "other-repo")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected other-repo untouched, stat err = %v", err)
+	}
+}
+
+func TestCloneGroupEmpty(t *testing.T) {
+	yaml := "repos:\n  empty_flat: []\n  empty_map:\n    dir: " + t.TempDir() + "\n    urls:\n"
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+
+	for _, g := range []string{"empty_flat", "empty_map"} {
+		stdout, stderr, err := runArgs(t, "clone", g)
+		if err != nil {
+			t.Fatalf("clone %s: %v\nstderr: %s", g, err, stderr.String())
+		}
+		if stdout.String() != "" {
+			t.Errorf("clone %s: expected empty stdout, got %q", g, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "summary: cloned=0 skipped=0 failed=0") {
+			t.Errorf("clone %s: expected zero summary, got:\n%s", g, stderr.String())
+		}
+	}
+}
+
+func TestCloneGroupContinuesAfterMiddleFailure(t *testing.T) {
+	bareDir := t.TempDir()
+	uFirst := initNamedBareRepo(t, bareDir, "first")
+	uMiddle := initNamedBareRepo(t, bareDir, "middle")
+	uLast := initNamedBareRepo(t, bareDir, "last")
+
+	groupDir := t.TempDir()
+	// Pre-create a non-git directory at middle so it fails with path conflict.
+	if err := os.MkdirAll(filepath.Join(groupDir, "middle"), 0o755); err != nil {
+		t.Fatalf("setup middle: %v", err)
+	}
+
+	yaml := "repos:\n" +
+		"  shllai:\n" +
+		"    dir: " + groupDir + "\n" +
+		"    urls:\n" +
+		"      - " + uFirst + "\n" +
+		"      - " + uMiddle + "\n" +
+		"      - " + uLast + "\n"
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+
+	stdout, stderr, err := runArgs(t, "clone", "shllai")
+	if !errors.Is(err, errSilent) {
+		t.Fatalf("expected errSilent (exit 1) when one repo fails, got %v", err)
+	}
+	if stdout.String() != "" {
+		t.Errorf("expected empty stdout, got %q", stdout.String())
+	}
+	gotErr := stderr.String()
+	if !strings.Contains(gotErr, "exists but is not a git repo") {
+		t.Errorf("expected non-git conflict message, got:\n%s", gotErr)
+	}
+	if !strings.Contains(gotErr, "summary: cloned=2 skipped=0 failed=1") {
+		t.Errorf("expected summary cloned=2 skipped=0 failed=1, got:\n%s", gotErr)
+	}
+	for _, name := range []string{"first", "last"} {
+		if _, err := os.Stat(filepath.Join(groupDir, name, ".git")); err != nil {
+			t.Errorf("expected %s cloned despite middle failure: %v", name, err)
+		}
+	}
+}
+
+func TestCloneGroupPrecedenceOverRepoNameAndSubstring(t *testing.T) {
+	bareDir := t.TempDir()
+	uFoo := initNamedBareRepo(t, bareDir, "foo")
+	uBar := initNamedBareRepo(t, bareDir, "bar")
+	uAlpha := initNamedBareRepo(t, bareDir, "alpha")
+	uAlphaTool := initNamedBareRepo(t, bareDir, "alpha-tool")
+
+	alphaGroupDir := t.TempDir()
+	otherGroupDir := t.TempDir()
+
+	yaml := "repos:\n" +
+		"  alpha:\n" +
+		"    dir: " + alphaGroupDir + "\n" +
+		"    urls:\n" +
+		"      - " + uFoo + "\n" +
+		"      - " + uBar + "\n" +
+		"  other:\n" +
+		"    dir: " + otherGroupDir + "\n" +
+		"    urls:\n" +
+		"      - " + uAlpha + "\n" +
+		"      - " + uAlphaTool + "\n"
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+
+	stdout, stderr, err := runArgs(t, "clone", "alpha")
+	if err != nil {
+		t.Fatalf("clone alpha: %v\nstderr: %s", err, stderr.String())
+	}
+	if stdout.String() != "" {
+		t.Errorf("expected empty stdout, got %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "summary: cloned=2 skipped=0 failed=0") {
+		t.Errorf("expected group batch summary, got:\n%s", stderr.String())
+	}
+	for _, name := range []string{"foo", "bar"} {
+		if _, err := os.Stat(filepath.Join(alphaGroupDir, name, ".git")); err != nil {
+			t.Errorf("expected group member %s cloned: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(otherGroupDir, "alpha")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected repo named 'alpha' in other group NOT cloned when group 'alpha' wins")
+	}
+}
+
+func TestCloneGroupCaseSensitive(t *testing.T) {
+	bareDir := t.TempDir()
+	uGroupRepo := initNamedBareRepo(t, bareDir, "member")
+	uCaseRepo := initNamedBareRepo(t, bareDir, "SHLLAI-app")
+
+	groupDir := t.TempDir()
+	otherDir := t.TempDir()
+
+	yaml := "repos:\n" +
+		"  shllai:\n" +
+		"    dir: " + groupDir + "\n" +
+		"    urls:\n" +
+		"      - " + uGroupRepo + "\n" +
+		"  other:\n" +
+		"    dir: " + otherDir + "\n" +
+		"    urls:\n" +
+		"      - " + uCaseRepo + "\n"
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+
+	// "SHLLAI" must NOT match lowercase group "shllai"; it falls through to
+	// single-repo matching and clones SHLLAI-app.
+	_, stderr, err := runArgs(t, "clone", "SHLLAI")
+	if err != nil {
+		t.Fatalf("clone SHLLAI: %v\nstderr: %s", err, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "summary:") {
+		t.Errorf("expected single-repo clone (no batch summary), got:\n%s", stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(otherDir, "SHLLAI-app", ".git")); err != nil {
+		t.Errorf("expected SHLLAI-app cloned: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(groupDir, "member")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected shllai group member NOT cloned on case mismatch")
+	}
+}
+
+func TestCloneExactRepoNameWinsNoTTY(t *testing.T) {
+	bareDir := t.TempDir()
+	uHexokit := initNamedBareRepo(t, bareDir, "hexokit")
+	uWebsite := initNamedBareRepo(t, bareDir, "hexokit-website")
+	groupDir := t.TempDir()
+
+	yaml := "repos:\n" +
+		"  default:\n" +
+		"    dir: " + groupDir + "\n" +
+		"    urls:\n" +
+		"      - " + uHexokit + "\n" +
+		"      - " + uWebsite + "\n"
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+
+	stdout, stderr, err := runArgs(t, "clone", "hexokit")
+	if err != nil {
+		t.Fatalf("clone hexokit: %v\nstderr: %s", err, stderr.String())
+	}
+	if stdout.String() != "" {
+		t.Errorf("expected empty stdout, got %q", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(groupDir, "hexokit", ".git")); err != nil {
+		t.Errorf("expected hexokit cloned: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(groupDir, "hexokit-website")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected hexokit-website NOT cloned")
+	}
+}
+
+func TestCloneGroupFlagRejectedOnNonURL(t *testing.T) {
+	yaml := "repos:\n  shllai:\n    dir: " + t.TempDir() + "\n    urls:\n      - git@github.com:shllai/hop.git\n"
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"bare with --group", []string{"clone", "--group", "shllai"}},
+		{"explicit --group default without URL", []string{"clone", "--group", "default"}},
+		{"name/group positional with --group", []string{"clone", "--group", "shllai", "hop"}},
+		{"--all with --group", []string{"clone", "--all", "--group", "shllai"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := runArgs(t, tc.args...)
+			var withCode *errExitCode
+			if !errors.As(err, &withCode) {
+				t.Fatalf("expected *errExitCode, got %T: %v", err, err)
+			}
+			if withCode.code != 2 {
+				t.Errorf("exit code = %d, want 2", withCode.code)
+			}
+			if !strings.Contains(withCode.msg, "hop clone <group>") {
+				t.Errorf("expected hint mentioning 'hop clone <group>', got %q", withCode.msg)
+			}
+		})
+	}
+}
+
+func TestCloneAllUnchanged(t *testing.T) {
+	bareDir := t.TempDir()
+	uOne := initNamedBareRepo(t, bareDir, "one")
+	uTwo := initNamedBareRepo(t, bareDir, "two")
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	if err := os.MkdirAll(filepath.Join(dirA, "one", ".git"), 0o755); err != nil {
+		t.Fatalf("setup one: %v", err)
+	}
+
+	yaml := "repos:\n" +
+		"  group_a:\n" +
+		"    dir: " + dirA + "\n" +
+		"    urls:\n" +
+		"      - " + uOne + "\n" +
+		"  group_b:\n" +
+		"    dir: " + dirB + "\n" +
+		"    urls:\n" +
+		"      - " + uTwo + "\n"
+	writeReposFixture(t, yaml)
+	withIsTTY(t, false)
+
+	stdout, stderr, err := runArgs(t, "clone", "--all")
+	if err != nil {
+		t.Fatalf("clone --all: %v\nstderr: %s", err, stderr.String())
+	}
+	if stdout.String() != "" {
+		t.Errorf("expected empty stdout, got %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "summary: cloned=1 skipped=1 failed=0") {
+		t.Errorf("expected summary cloned=1 skipped=1 failed=0, got:\n%s", stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dirB, "two", ".git")); err != nil {
+		t.Errorf("expected two cloned: %v", err)
+	}
+}
