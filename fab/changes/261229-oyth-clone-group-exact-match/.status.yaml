@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,14 +33,15 @@ stage_metrics:
     apply: {started_at: "2026-12-29T10:54:52Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:02:21Z", first_started_at: "2026-12-29T10:54:52Z", active_s: 449}
     review: {started_at: "2026-12-29T11:02:21Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:07:49Z", first_started_at: "2026-12-29T11:02:21Z", active_s: 328}
     hydrate: {started_at: "2026-12-29T11:07:49Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:10:00Z", first_started_at: "2026-12-29T11:07:49Z", active_s: 131}
-    ship: {started_at: "2026-12-29T11:10:00Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T11:10:00Z"}
-prs: []
+    ship: {started_at: "2026-12-29T11:10:00Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:10:45Z", first_started_at: "2026-12-29T11:10:00Z", active_s: 45}
+prs:
+    - https://github.com/shllai/hop/pull/88
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 1071
-    deleted: 118
-    net: 953
+    added: 1101
+    deleted: 129
+    net: 972
     excluding:
         added: 573
         deleted: 42
@@ -49,9 +50,9 @@ true_impact:
         added: 473
         deleted: 0
         net: 473
-    computed_at: "2026-12-29T11:10:00Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-29T11:10:45Z"
+    computed_at_stage: ship
 summary: Add group support to hop clone, reject --group on non-URL forms, and prefer unique case-sensitive exact repo name in MatchOne
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-29T11:10:00Z
+last_updated: 2026-12-29T11:10:45Z
