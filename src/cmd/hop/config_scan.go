@@ -324,11 +324,15 @@ func slugifyGroupName(base string) (slug string, ok bool) {
 
 // homeSubstitute returns p with $HOME replaced by ~ when p begins under
 // $HOME; otherwise p is returned verbatim. Spec § "Group dir rendering".
+//
+// p must be canonical, as scan paths are. $HOME is resolved to match, so a
+// symlinked home directory still renders as ~.
 func homeSubstitute(p string) string {
 	home := os.Getenv("HOME")
 	if home == "" {
 		return p
 	}
+	home = canonicalForCompare(home)
 	if p == home {
 		return "~"
 	}
