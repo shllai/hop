@@ -233,6 +233,50 @@ func TestConfigAddNonConventionInventsGroup(t *testing.T) {
 	}
 }
 
+// $HOME may itself be a symlink (e.g. a home directory moved to another disk).
+// The scanned path is resolved, so $HOME must be too for the ~ form to be used.
+func TestConfigAddUsesTildeWhenHomeIsSymlinked(t *testing.T) {
+	clearConfigEnv(t)
+	base := t.TempDir()
+	realHome := filepath.Join(base, "real-home")
+	if err := os.Mkdir(realHome, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	home := filepath.Join(base, "home")
+	if err := os.Symlink(realHome, home); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	t.Setenv("HOME", home)
+	hopYaml := filepath.Join(home, ".config", "hop", "hop.yaml")
+	if err := os.MkdirAll(filepath.Dir(hopYaml), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(hopYaml, []byte("config:\n  code_root: ~/code\nrepos:\n  default: []\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	repoDir := filepath.Join(home, "vendor", "forks", "hop")
+	makeRepoDir(t, repoDir)
+	canonRepo, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		t.Fatalf("resolve repo dir: %v", err)
+	}
+	withFakeGitRunner(t, fakeURLForDir(t, map[string]string{
+		canonRepo: "git@github.com:sahil87/hop.git",
+	}))
+
+	if _, _, err := runArgs(t, "config", "add", repoDir); err != nil {
+		t.Fatalf("config add: %v", err)
+	}
+	got, err := os.ReadFile(hopYaml)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(got), "dir: ~/vendor/forks") {
+		t.Errorf("expected ~-substituted dir; got:\n%s", got)
+	}
+}
+
 func TestConfigAddAlreadyRegisteredIsIdempotent(t *testing.T) {
 	clearConfigEnv(t)
 	home := t.TempDir()

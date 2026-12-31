@@ -182,7 +182,7 @@ One group per *distinct* parent dir (after canonicalization). Two different pare
 
 ### Group dir rendering
 
-The `dir:` field of an invented group is the canonical parent path with `$HOME` substituted to `~/...` when the path begins under `$HOME`; otherwise the absolute path verbatim (`config_scan.go::homeSubstitute`).
+The `dir:` field of an invented group is the canonical parent path with `$HOME` substituted to `~/...` when the path begins under `$HOME`; otherwise the absolute path verbatim (`config_scan.go::homeSubstitute`). `$HOME` is resolved through `filepath.EvalSymlinks` first, so a symlinked home directory still renders as `~/...`.
 
 ### Conflict resolution
 
