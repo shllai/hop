@@ -622,11 +622,9 @@ hop probe where`
 // above (shll shell-init standard: the emitted source must be eval-safe in
 // each supported shell — zsh is the primary documented one). It spawns a real
 // `zsh -f` (no rc files), evals the shim, and round-trips one dispatch
-// (`hop probe where`, the shim's PASSTHROUGH arm). The eval's stderr is
-// suppressed because a bare `zsh -f` has no compinit, so the appended
-// completion's `compdef` calls print command-not-found noise — zsh continues
-// past them, which is exactly the degradation an rc-less shell sees. Skipped
-// via t.Skip when zsh is not on PATH (CI runners may lack it).
+// (`hop probe where`, the shim's PASSTHROUGH arm). The eval's stderr is NOT
+// suppressed, so any startup noise fails the output comparison. Skipped via
+// t.Skip when zsh is not on PATH (CI runners may lack it).
 func TestIntegrationShellInitZshSourceable(t *testing.T) {
 	zshPath, err := exec.LookPath("zsh")
 	if err != nil {
@@ -643,11 +641,12 @@ func TestIntegrationShellInitZshSourceable(t *testing.T) {
 `)
 
 	binDir := filepath.Dir(bin)
-	script := `eval "$(hop shell-init zsh)" 2>/dev/null
+	script := `eval "$(hop shell-init zsh)"
 hop probe where`
 	cmd := exec.Command(zshPath, "-f", "-c", script)
 	cmd.Env = append(os.Environ(),
 		"HOME="+home,
+		"ZDOTDIR="+home, // compinit writes .zcompdump here; never the developer's own
 		"PATH="+binDir+":"+os.Getenv("PATH"),
 	)
 	out, err := cmd.CombinedOutput()
@@ -657,6 +656,43 @@ hop probe where`
 	want := filepath.Join(dir, "probe")
 	if got := strings.TrimSpace(string(out)); got != want {
 		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+// TestIntegrationShellInitZshRegistersCompletion evals the shim in a real
+// `zsh -f` with a minimal environment and asserts the eval is silent, succeeds,
+// and registers _hop for both `hop` and `h`, whether or not the completion
+// system was loaded beforehand. In the already-loaded case compinit is replaced
+// with a function that prints, so a second run would show up in the output.
+func TestIntegrationShellInitZshRegistersCompletion(t *testing.T) {
+	zshPath, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skipf("zsh not on PATH: %v", err)
+	}
+
+	binDir := filepath.Dir(buildBinary(t))
+	evalAndReport := `eval "$(hop shell-init zsh)"
+print -r -- "exit=$? hop=${_comps[hop]} h=${_comps[h]}"`
+
+	for _, tc := range []struct{ name, setup string }{
+		{"compinit not loaded", ""},
+		{"compinit already loaded", "autoload -Uz compinit && compinit -i\ncompinit() { print 'compinit ran again' }\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(zshPath, "-f", "-c", tc.setup+evalAndReport)
+			cmd.Env = []string{
+				"HOME=" + t.TempDir(),
+				"PATH=" + binDir + ":" + os.Getenv("PATH"),
+			}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("zsh -f -c '<shim>': %v\noutput: %s", err, out)
+			}
+			want := "exit=0 hop=_hop h=_hop"
+			if got := strings.TrimSpace(string(out)); got != want {
+				t.Fatalf("expected %q, got %q", want, got)
+			}
+		})
 	}
 }
 

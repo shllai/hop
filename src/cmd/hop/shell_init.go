@@ -126,6 +126,15 @@ h() { hop "$@"; }
 
 `
 
+// zshCompinitGuard loads zsh's completion system when the user's shell has not
+// done so yet. `compdef` only exists after compinit, and both cobra's generated
+// script and the `h` registration below call it at eval time. It is a no-op when
+// compdef is already defined. The line matches the one tu and hexokit emit.
+const zshCompinitGuard = `# Load compinit if the completion system is not initialised yet (provides compdef).
+(( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i }
+
+`
+
 func newShellInitCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "shell-init <shell>",
@@ -151,6 +160,10 @@ func newShellInitCmd() *cobra.Command {
 			if rootForCompletion != nil {
 				switch shell {
 				case "zsh":
+					// Must precede the cobra output, whose second line calls compdef.
+					if _, err := io.WriteString(out, zshCompinitGuard); err != nil {
+						return fmt.Errorf("hop shell-init: write: %w", err)
+					}
 					if err := rootForCompletion.GenZshCompletion(out); err != nil {
 						return fmt.Errorf("hop shell-init: zsh completion: %w", err)
 					}
