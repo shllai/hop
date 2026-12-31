@@ -248,6 +248,23 @@ func TestShellInitZshOmitsLegacyShape(t *testing.T) {
 	}
 }
 
+// TestShellInitZshGuardsCompdef asserts the zsh output loads compinit when the
+// completion system is not initialised, and does so before the first compdef call.
+func TestShellInitZshGuardsCompdef(t *testing.T) {
+	out := emitZsh(t)
+	guard := strings.Index(out, "\n(( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i }\n")
+	if guard < 0 {
+		t.Fatalf("expected compinit guard line, got:\n%s", out)
+	}
+	firstCompdef := strings.Index(out, "\ncompdef ")
+	if firstCompdef < 0 {
+		t.Fatalf("expected a compdef call, got:\n%s", out)
+	}
+	if guard > firstCompdef {
+		t.Fatalf("expected compinit guard before the first compdef call (guard at %d, compdef at %d)", guard, firstCompdef)
+	}
+}
+
 func TestShellInitBashEmitsFunctionAndCompletion(t *testing.T) {
 	rootForCompletion = newRootCmd()
 	defer func() { rootForCompletion = nil }()
@@ -275,6 +292,10 @@ func TestShellInitBashEmitsFunctionAndCompletion(t *testing.T) {
 	}
 	if !strings.Contains(out, "--shim-plan") {
 		t.Fatalf("expected bash shim to call --shim-plan, got:\n%s", out)
+	}
+	// The compinit guard is zsh syntax and must not leak into the bash output.
+	if strings.Contains(out, "compinit") {
+		t.Fatalf("expected NO compinit guard in bash output, got:\n%s", out)
 	}
 }
 
